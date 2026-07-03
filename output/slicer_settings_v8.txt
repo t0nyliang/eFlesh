@@ -1,6 +1,6 @@
 === ORCASTLICER SETTINGS FOR EFLESH FOREARM PAD v8 ===
 File: forearm_lattice_v8.stl
-Geometry: 30.0 x 30.0 x 14.05mm  (1mm base + 13mm lattice)
+Geometry: 30.0 x 30.0 x 14.35mm  (1mm base + 13mm lattice)
 
 Material: TPU 95A
 Nozzle: 0.4mm
