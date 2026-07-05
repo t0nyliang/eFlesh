@@ -4,18 +4,20 @@ Primary path:
   output/forearm_lattice.stl -> closed boolean Z bands -> manifold union
   -> base-plate union -> output/forearm_lattice_v8.stl
 
-Fallback path:
-  If the raw cut-cell intermediate is unavailable, repair the current v8 STL
-  by voxel remeshing it into one watertight volume, then recut the four magnet
-  pockets to the production dimensions.
+Regeneration requirement:
+  The 2x2 magnet grid must be generated from output/forearm_lattice.stl.
+  Existing final STL files with the old straight-row pockets cannot be safely
+  recut because boolean subtraction would leave the old pockets behind.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
-import trimesh
+
+from magnet_layout import POCKET_CENTERS, POCKET_ORDER
 
 SRC = Path("output/forearm_lattice.stl")
 RAW = Path("output/lattice_raw_v8.stl")
@@ -34,8 +36,6 @@ PAUSE_Z_LOC = 6.5
 ABS_PAUSE_Z = BASE_H + PAUSE_Z_LOC
 MAGNET_DEPTH = 1.6
 MAGNET_RADIUS = 4.8 / 2.0
-POCKET_X = [6.0, 12.0, 18.0, 24.0]
-POCKET_Y = 15.0
 POCKET_BOTTOM_OVERCUT = 0.10
 
 LAYER_HEIGHT = 0.20
@@ -47,6 +47,17 @@ TARGET_TOP = 80_000
 
 VOXEL_REPAIR_PITCH = 0.35
 VOXEL_REPAIR_TARGET_FACES = 390_000
+
+trimesh: ModuleType | None = None
+
+
+def load_trimesh() -> ModuleType:
+    global trimesh
+    if trimesh is None:
+        import trimesh as trimesh_module
+
+        trimesh = trimesh_module
+    return trimesh
 
 
 def clean_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
@@ -76,7 +87,8 @@ def require_volume(mesh: trimesh.Trimesh, label: str) -> None:
 
 
 def box_at(min_corner: tuple[float, float, float], extents: tuple[float, float, float]) -> trimesh.Trimesh:
-    box = trimesh.creation.box(extents=extents)
+    tm = load_trimesh()
+    box = tm.creation.box(extents=extents)
     box.apply_translation(np.asarray(min_corner, dtype=float) + np.asarray(extents, dtype=float) / 2.0)
     return box
 
@@ -113,16 +125,17 @@ def make_band(mesh: trimesh.Trimesh, z_min: float, z_max: float, label: str) -> 
 
 
 def make_pocket_cutters() -> list[trimesh.Trimesh]:
+    tm = load_trimesh()
     cutters = []
     z_min = ABS_PAUSE_Z - MAGNET_DEPTH - POCKET_BOTTOM_OVERCUT
     z_max = ABS_PAUSE_Z
-    for x in POCKET_X:
-        cutter = trimesh.creation.cylinder(
+    for x, y in POCKET_CENTERS:
+        cutter = tm.creation.cylinder(
             radius=MAGNET_RADIUS,
             height=z_max - z_min,
             sections=96,
         )
-        cutter.apply_translation([x, POCKET_Y, (z_min + z_max) / 2.0])
+        cutter.apply_translation([x, y, (z_min + z_max) / 2.0])
         cutters.append(cutter)
     return cutters
 
@@ -139,6 +152,10 @@ def save_slicer_settings(height: float, triangles: int) -> None:
     n_exact = (ABS_PAUSE_Z - FIRST_LAYER_H) / LAYER_HEIGHT + 1
     pause_layer = int(n_exact)
     pause_z_actual = FIRST_LAYER_H + (pause_layer - 1) * LAYER_HEIGHT
+    pocket_lines = "\n".join(
+        f"  {idx}. X={x:.1f}mm, Y={y:.1f}mm"
+        for idx, (x, y) in enumerate(POCKET_CENTERS, start=1)
+    )
     text = f"""=== ORCASTLICER SETTINGS FOR EFLESH FOREARM PAD v8 ===
 File: forearm_lattice_v8.stl
 Geometry: {BOX_X} x {BOX_Y} x {height:.2f}mm  (1mm base + 13mm lattice)
@@ -156,8 +173,9 @@ PAUSE AT LAYER: {pause_layer}  (printed Z = {pause_z_actual:.2f}mm)
 
 MAGNET INSERTION:
   4 x N52, 4.8mm dia x 1.6mm thick
-  X = {POCKET_X}mm, Y = {POCKET_Y}mm
-  Polarity L-R: N S N S
+  Centers ({POCKET_ORDER}):
+{pocket_lines}
+  Polarity in pocket order: N S N S
 """
     SLICER.parent.mkdir(parents=True, exist_ok=True)
     SLICER.write_text(text, encoding="utf-8")
@@ -165,11 +183,12 @@ MAGNET INSERTION:
 
 
 def build_from_raw_cutcell() -> trimesh.Trimesh:
+    tm = load_trimesh()
     print("=" * 62)
     print("PHASE 1 - closed clip of raw cut-cell lattice")
     print("=" * 62)
 
-    source = trimesh.load(SRC, force="mesh")
+    source = tm.load(SRC, force="mesh")
     source = clean_mesh(source)
     print(
         f"[1] Source: extents={source.bounding_box.extents.round(4)} "
@@ -218,58 +237,20 @@ def build_from_raw_cutcell() -> trimesh.Trimesh:
 
 
 def repair_existing_final() -> trimesh.Trimesh:
-    print("=" * 62)
-    print("REPAIR FALLBACK - voxel remesh current v8 STL and recut pockets")
-    print("=" * 62)
-    print(f"Raw cut-cell source is missing: {SRC}")
-    print("Run run_cutcell.py after building cut_cells_cli for exact regeneration.")
-    print("Checking whether the existing v8 STL is already print-ready.")
-
-    mesh = trimesh.load(FINAL, force="mesh")
-    print(
-        f"[1] Existing final: faces={len(mesh.faces):,} "
-        f"watertight={mesh.is_watertight} volume={mesh.is_volume}"
+    raise RuntimeError(
+        "Refusing to recut an existing final STL into the 2x2 magnet grid. "
+        "The old straight-row pockets would remain as extra voids. "
+        f"Regenerate {SRC} with run_cutcell.py first."
     )
-    from validate_v8_hardware import validate_file
-
-    if validate_file(FINAL):
-        print("[2] Existing final passes strict validation; repair is not needed.")
-        return mesh
-
-    print("[2] Existing final failed validation; repairing it instead.")
-
-    voxels = mesh.voxelized(VOXEL_REPAIR_PITCH).fill()
-    repaired = voxels.marching_cubes
-    repaired.apply_transform(voxels.transform)
-    repaired = clean_mesh(repaired)
-    require_volume(repaired, "voxel repaired mesh")
-    print(f"[3] Voxel repair: {len(repaired.faces):,} faces")
-
-    if len(repaired.faces) > VOXEL_REPAIR_TARGET_FACES:
-        repaired = repaired.simplify_quadric_decimation(face_count=VOXEL_REPAIR_TARGET_FACES)
-        repaired = clean_mesh(repaired)
-        require_volume(repaired, "voxel repaired mesh after decimation")
-        print(f"[4] Decimated repair: {len(repaired.faces):,} faces")
-    else:
-        print(f"[4] Decimation skipped: {len(repaired.faces):,} faces already under target")
-
-    bounds = repaired.bounds
-    center = (bounds[0] + bounds[1]) / 2.0
-    repaired.apply_translation([BOX_X / 2.0 - center[0], BOX_Y / 2.0 - center[1], -bounds[0, 2]])
-
-    repaired = recut_magnet_pockets(repaired)
-    print(f"[5] Recut 4 magnet pockets: {len(repaired.faces):,} faces")
-    return repaired
 
 
 def generate() -> trimesh.Trimesh:
     if SRC.exists():
         final = build_from_raw_cutcell()
-    elif FINAL.exists():
-        final = repair_existing_final()
     else:
         raise SystemExit(
-            f"Cannot generate v8 hardware: neither {SRC} nor {FINAL} exists. "
+            f"Cannot generate v8 hardware: {SRC} is missing. "
+            f"Do not recut {FINAL}; old straight-row pockets would remain. "
             "Build microstructure/microstructure_inflators and run run_cutcell.py first."
         )
 

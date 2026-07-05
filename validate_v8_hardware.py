@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
+from magnet_layout import POCKET_CENTERS
+
 FINAL = Path("output/forearm_lattice_v8.stl")
 
 BOX_X = 30.0
@@ -17,8 +19,6 @@ MAX_TRIANGLES = 400_000
 
 ABS_PAUSE_Z = 7.5
 MAGNET_RADIUS = 4.8 / 2.0
-POCKET_X = [6.0, 12.0, 18.0, 24.0]
-POCKET_Y = 15.0
 
 
 def span(values: np.ndarray) -> float:
@@ -48,8 +48,8 @@ def validate_pockets(mesh: trimesh.Trimesh) -> bool:
     all_ok = True
 
     print("\nMagnet pocket checks:")
-    for idx, x in enumerate(POCKET_X, start=1):
-        dist = np.sqrt((centers[:, 0] - x) ** 2 + (centers[:, 1] - POCKET_Y) ** 2)
+    for idx, (x, y) in enumerate(POCKET_CENTERS, start=1):
+        dist = np.sqrt((centers[:, 0] - x) ** 2 + (centers[:, 1] - y) ** 2)
         caps = centers[
             (normals[:, 2] < -0.70)
             & (dist < MAGNET_RADIUS + 0.45)
@@ -66,7 +66,7 @@ def validate_pockets(mesh: trimesh.Trimesh) -> bool:
         center_ok = False
         if len(sidewalls):
             center = sidewalls[:, :2].mean(axis=0)
-            center_ok = abs(center[0] - x) < 0.75 and abs(center[1] - POCKET_Y) < 0.75
+            center_ok = abs(center[0] - x) < 0.75 and abs(center[1] - y) < 0.75
             center_text = f"center=({center[0]:.2f},{center[1]:.2f})"
         else:
             center_text = "center=missing"
@@ -85,6 +85,7 @@ def validate_pockets(mesh: trimesh.Trimesh) -> bool:
 
         print(
             f"{'OK' if pocket_ok else 'FAIL'} Pocket {idx}: "
+            f"expected=({x:.1f},{y:.1f}), "
             f"cap_faces={len(caps)}, sidewall_faces={len(sidewalls)}, "
             f"{center_text}, {cap_span}, {cap_z}"
         )

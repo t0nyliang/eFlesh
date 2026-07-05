@@ -5,7 +5,7 @@ Lattice spec:
   - Shape:      30 x 30 x 15 mm
   - Cell size:  4.0 mm  (fine cell for beam_radius ~0.4 mm)
   - Stiffness:  depth-graded — softer near magnets (low Z), stiffer at skin side (high Z)
-  - Magnets:    4 x N52, 4.8mm dia x 1.6mm deep, evenly spaced in X, opening at Z=7.5mm
+  - Magnets:    4 x N52, 4.8mm dia x 1.6mm deep, centered 2x2 grid, opening at Z=7.5mm
   - Output:     output/forearm_lattice.stl
 
 Runs cut_cells_cli WITHOUT --surface (avoids mesh2sdf crash in bundled OpenVDB).
@@ -16,6 +16,8 @@ import json, sys, copy, os
 import numpy as np
 import meshio
 import trimesh
+
+from magnet_layout import POCKET_CENTERS, POCKET_ORDER
 
 # ── paths ────────────────────────────────────────────────────────────────────
 notebook_dir    = os.path.abspath("microstructure/microstructure_inflators")
@@ -43,8 +45,6 @@ def young(i, j, k):
 MAGNET_RADIUS   = 4.8 / 2.0   # 2.4 mm
 MAGNET_DEPTH    = 1.6          # mm
 PAUSE_Z         = 7.5          # mm — pouches open upward at this Z
-POCKET_X        = [6.0, 12.0, 18.0, 24.0]   # 4 positions evenly spaced in 30mm
-POCKET_Y        = 15.0         # mid-Y of 30mm pad
 
 # ── material→geometry mapper ──────────────────────────────────────────────────
 sys.path.insert(0, os.path.join(matopt_repo_path, "tools/material2geometry"))
@@ -114,17 +114,17 @@ print(f"  BBox: {lattice.bounding_box.extents}")
 # Pouches open UPWARD at Z=PAUSE_Z (the print-pause layer).
 # During printing: pause at Z=7.5mm, drop magnets in, resume.
 # Pocket: cylinder from Z=(PAUSE_Z - MAGNET_DEPTH) to Z=PAUSE_Z.
-print(f"Cutting 4 magnet pouches at Z={PAUSE_Z}mm (opening upward)...")
+print(f"Cutting {len(POCKET_CENTERS)} magnet pouches at Z={PAUSE_Z}mm (opening upward)...")
 EPS = 0.5
-for idx, mx in enumerate(POCKET_X):
+for idx, (mx, my) in enumerate(POCKET_CENTERS, start=1):
     cyl_height = MAGNET_DEPTH + 2 * EPS
     cyl = trimesh.creation.cylinder(radius=MAGNET_RADIUS, height=cyl_height, sections=64)
     # Center cylinder at Z = PAUSE_Z - MAGNET_DEPTH/2 so it spans
     # Z=(PAUSE_Z - MAGNET_DEPTH - EPS) to Z=(PAUSE_Z + EPS)
     cyl_center_z = PAUSE_Z - MAGNET_DEPTH / 2.0
-    cyl.apply_translation([mx, POCKET_Y, cyl_center_z])
+    cyl.apply_translation([mx, my, cyl_center_z])
     lattice = lattice.difference(cyl, engine="manifold")
-    print(f"  Pocket {idx+1}/4 at X={mx}, Y={POCKET_Y}, centre Z={cyl_center_z:.2f}")
+    print(f"  Pocket {idx}/{len(POCKET_CENTERS)} at X={mx}, Y={my}, centre Z={cyl_center_z:.2f}")
 
 print(f"After pouches: {len(lattice.faces)} triangles, watertight={lattice.is_watertight}")
 
@@ -136,7 +136,8 @@ print(f"  BBox:      {lattice.bounding_box.extents}")
 print(f"  Watertight: {lattice.is_watertight}")
 print(f"  Triangles:  {len(lattice.faces)}")
 print(f"\nPouch summary:")
-print(f"  Count:     4 (N-S-N-S alternating — insert in order X={POCKET_X})")
+print(f"  Count:     {len(POCKET_CENTERS)} (N-S-N-S alternating; insert in {POCKET_ORDER})")
+print(f"  Centers:   {POCKET_CENTERS} mm")
 print(f"  Diameter:  {MAGNET_RADIUS*2:.1f}mm, Depth: {MAGNET_DEPTH}mm")
 print(f"  Opening Z: {PAUSE_Z}mm (top of pocket), bottom Z: {PAUSE_Z-MAGNET_DEPTH:.1f}mm")
 print(f"  Pause layer (0.2mm layers): layer {int(PAUSE_Z/0.2)}")
