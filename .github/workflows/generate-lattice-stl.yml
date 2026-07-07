@@ -90,26 +90,26 @@ jobs:
       - name: Create output directory
         run: mkdir -p output
 
-      - name: Run cut-cell pipeline (lattice + magnet pouches)
+      - name: Run cut-cell pipeline (lattice + solid magnet-pocket plugs + base)
         env:
           LD_LIBRARY_PATH: ${{ env.TBB_LIB_DIR }}
         run: |
           export LD_LIBRARY_PATH="${TBB_LIB_DIR}:${LD_LIBRARY_PATH:-}"
           echo "Running with LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-          python3 run_cutcell.py
+          python3 generate_lattice.py
 
       - name: Verify output STL
         run: |
           python3 - <<'EOF'
           import trimesh, numpy as np
-          m = trimesh.load("output/forearm_lattice.stl")
+          m = trimesh.load("output/lattice_v8_1.stl")
           print(f"Triangles:   {len(m.faces)}")
           print(f"Watertight:  {m.is_watertight}")
           ext = m.bounding_box.extents
           print(f"BBox:        {ext}")
-          # Loose tolerance: cell_size=4 so boundary may be up to 4mm outside nominal
-          assert ext[0] <= 34 and ext[1] <= 34 and ext[2] <= 19, f"BBox too large: {ext}"
-          assert ext[0] >= 26 and ext[1] >= 26 and ext[2] >= 11, f"BBox too small: {ext}"
+          # Loose tolerance around the nominal 30x30x14mm (1mm base + 13mm lattice) part.
+          assert ext[0] <= 32 and ext[1] <= 32 and ext[2] <= 16, f"BBox too large: {ext}"
+          assert ext[0] >= 28 and ext[1] >= 28 and ext[2] >= 13, f"BBox too small: {ext}"
           print("Bounding box check passed.")
           EOF
 
@@ -117,7 +117,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: forearm-lattice-stl
-          path: output/forearm_lattice.stl
+          path: output/lattice_v8_1.stl
           retention-days: 30
 
       - name: Commit updated scripts and STL to fork branch
@@ -127,6 +127,6 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b generated-lattice-stl || git checkout generated-lattice-stl
-          git add output/forearm_lattice.stl shapes/forearm_pad.obj run_cutcell.py
-          git commit -m "ci: forearm lattice 30x30x15mm cell4 4pouches [skip ci]" || echo "Nothing to commit"
+          git add output/lattice_v8_1.stl generate_lattice.py
+          git commit -m "ci: forearm lattice 30x30x14mm cell8 4 solid-plug pouches [skip ci]" || echo "Nothing to commit"
           git push --force origin generated-lattice-stl || echo "Push failed (token may lack write access)"
